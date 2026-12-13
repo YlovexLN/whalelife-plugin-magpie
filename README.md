@@ -108,11 +108,13 @@ WhaleLife 插件进程
 ## 开发
 
 ```sh
-npm install
-npm test         # 单元测试（node --test，纯函数，不触网）
-npm run check    # tsc --noEmit
-npm run build    # 生成 dist/magpie
+pnpm install
+pnpm test        # 单元测试（node --test，纯函数，不触网）
+pnpm check       # tsc --noEmit
+pnpm build       # 生成 dist/magpie
 ```
+
+包管理器用 pnpm（`packageManager` 已固定在 package.json）；发布包由主仓打包器生成，克隆的主仓是 npm 项目，所以打包脚本里对主仓依赖仍用 `npm ci`。
 
 `tsconfig.json` 假定同级的 `../whalelife` 是主干源码检出（与官方插件仓库一致）。单独开发时把该路径改成你的 WhaleLife 检出位置。
 

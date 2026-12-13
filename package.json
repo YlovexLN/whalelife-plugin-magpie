@@ -5,6 +5,7 @@
   "type": "module",
   "description": "WhaleLife 插件：把 Magpie 网关的模型目录、网页搜索与 MCP Hub 工具接入 WhaleLife，Windows 与 Linux 通用",
   "license": "AGPL-3.0-only",
+  "packageManager": "pnpm@12.5.1",
   "engines": { "node": ">=24" },
   "scripts": {
     "test": "node --test --test-concurrency=1 tests/*.test.ts",
