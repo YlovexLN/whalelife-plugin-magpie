@@ -1,0 +1,181 @@
+# Copyright (c) 2026 WhaleLife contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 推 v* 标签时打包并发正式 Release；workflow_dispatch 默认只预演（dry_run=true），不产生 Release。
+# 打包器来自主仓 iinukami/whalelife 的固定引用，本仓不复制一份。
+# 更新日志由 orhun/git-cliff-action@v4 按「上一个版本标签..本次标签」的提交生成（配置见 .github/cliff.toml）。
+name: 发布插件包
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 只打包不发布
+        type: boolean
+        default: true
+      whalelife_ref:
+        description: 主仓引用（tag 或 commit）
+        type: string
+        default: v0.1.20
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  WHALELIFE_REF: ${{ inputs.whalelife_ref || 'v0.1.20' }}
+
+jobs:
+  release:
+    name: 打包并发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 核对标签与插件版本
+        id: version
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          REF_TYPE: ${{ github.ref_type }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*//p' plugin.yaml | head -1)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$REF_TYPE" = "tag" ] && [ "v$version" != "$REF_NAME" ]; then
+            echo "标签 $REF_NAME 与 plugin.yaml 的版本 $version 不一致" >&2
+            exit 1
+          fi
+
+      - name: 核对标签在 main 上
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --quiet origin main
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::$REF_TYPE $REF_NAME 指向的提交不在 main 上，拒绝发版；先合进 main 再重新打标签。"
+            exit 1
+          fi
+          echo "$REF_TYPE $REF_NAME 指向的提交在 main 上：$(git rev-parse --short HEAD)"
+
+      - name: 跑测试与类型检查
+        run: |
+          set -euo pipefail
+          git clone --quiet --depth 1 --branch "$WHALELIFE_REF" https://github.com/iinukami/whalelife ../whalelife
+          npm install --no-audit --no-fund
+          node --test --test-concurrency=1 tests/*.test.ts
+          npx tsc --noEmit
+
+      - name: 检查该版本是否已发布
+        if: github.ref_type == 'tag' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在；附件不可改写，请升版后重新打标签" >&2
+            exit 1
+          fi
+
+      - name: 打包
+        id: pack
+        run: |
+          set -euo pipefail
+          bash .github/scripts/build-package.sh "$PWD" "$RUNNER_TEMP/dist" "$WHALELIFE_REF"
+          pkg="$(ls "$RUNNER_TEMP"/dist/*.wlpkg.gz)"
+          node .github/scripts/verify-package.mjs "$pkg" "${{ steps.version.outputs.version }}"
+
+      - name: 确定更新日志范围
+        id: range
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = "tag" ]; then target="$REF_NAME"; else target="HEAD"; fi
+          previous="$(git describe --tags --abbrev=0 --match 'v[0-9]*' "$target^" 2>/dev/null || true)"
+          if [ -z "$previous" ]; then previous="$(git rev-list --max-parents=0 "$target" | head -1)"; fi
+          if [ "$REF_TYPE" = "tag" ]; then args="$previous..$target --tag $target"; else args="$previous..$target"; fi
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+          echo "args=$args" >> "$GITHUB_OUTPUT"
+          echo "更新日志区间：$previous..$target"
+
+      - name: 用 git-cliff 生成更新日志
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: .github/cliff.toml
+          args: ${{ steps.range.outputs.args }}
+        env:
+          OUTPUT: ${{ runner.temp }}/changelog.md
+
+      - name: 生成发行说明
+        env:
+          PKG_NAME: ${{ steps.pack.outputs.filename }}
+          PKG_SIZE: ${{ steps.pack.outputs.size }}
+          PKG_SHA: ${{ steps.pack.outputs.sha256 }}
+          PLUGIN_VERSION: ${{ steps.version.outputs.version }}
+          PREVIOUS: ${{ steps.range.outputs.previous }}
+          TARGET: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          notes="$RUNNER_TEMP/notes.md"
+          {
+            printf '## 安装包\n\n'
+            printf -- '- 文件：`%s`\n' "$PKG_NAME"
+            printf -- '- 大小：%s 字节\n' "$PKG_SIZE"
+            printf -- '- SHA-256：`%s`\n' "$PKG_SHA"
+            printf -- '- 插件版本：`%s`\n' "$PLUGIN_VERSION"
+            printf -- '- 打包器：`iinukami/whalelife@%s`\n' "$WHALELIFE_REF"
+            printf '\n## 更新日志\n\n'
+            cat "$RUNNER_TEMP/changelog.md"
+            if [ -n "${PREVIOUS:-}" ]; then
+              printf '\n**完整差异**：%s/%s/compare/%s...%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$PREVIOUS" "$TARGET"
+            fi
+            printf '\n## 兼容性\n\n'
+            printf -- '- 插件 ID：`magpie`\n'
+            printf -- '- 适用 WhaleLife：`apiVersion 1.x`（本包使用主仓 `%s` 打包）\n' "$WHALELIFE_REF"
+            printf -- '- 系统 / 架构：`any` / `any`（纯 Node 内置能力，无原生依赖）\n'
+            printf -- '- 必需插件：无（只依赖宿主 `web` 服务与公开 `ctx` 接口）\n'
+            printf -- '- 已测环境：`linux/x64`、`linux/arm64`、`win32/x64`（GitHub 托管 runner）\n'
+          } > "$notes"
+          cat "$notes"
+
+      - name: 发布
+        if: github.ref_type == 'tag' && inputs.dry_run != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          pkg="$(ls "$RUNNER_TEMP"/dist/*.wlpkg.gz)"
+          gh release create "$TAG" "$pkg" \
+            --title "magpie ${{ steps.version.outputs.version }}" \
+            --notes-file "$RUNNER_TEMP/notes.md"
+          gh release view "$TAG" --json assets --jq '.assets[] | "\(.name) \(.size) \(.digest)"'
+
+      - name: 上传预演产物
+        if: github.ref_type != 'tag' || inputs.dry_run == true
+        uses: actions/upload-artifact@v4
+        with:
+          name: magpie-${{ steps.version.outputs.version }}
+          path: ${{ runner.temp }}/dist/*.wlpkg.gz
+          if-no-files-found: error
+          retention-days: 7

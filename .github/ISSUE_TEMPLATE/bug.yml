@@ -1,0 +1,102 @@
+name: 问题反馈
+description: 插件行为不对、报错、连不上网关、工具注册不上、搜索失败
+title: "[问题] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前先看 README 的「故障排查」与「兼容性」，不少现象有明确原因（例如地址少写版本段、网关没开局域网共享、MCP Hub 开关没打开）。
+
+        > **不要贴 API Key**，也不要贴完整网关地址里的凭据。怀疑 Key 泄漏请直接在 Magpie 里重置。
+
+  - type: checkboxes
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 已读 README 的「故障排查」与「兼容性」
+          required: true
+        - label: 内容里不含 API Key、token 等敏感信息
+          required: true
+
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 设置页上显示的版本，或 `plugin.yaml` 里的 `version`
+      placeholder: 0.0.1
+    validations:
+      required: true
+
+  - type: input
+    id: host
+    attributes:
+      label: 宿主版本与部署方式
+      placeholder: 0.1.20 · Docker
+    validations:
+      required: true
+
+  - type: dropdown
+    id: platform
+    attributes:
+      label: 运行平台
+      options:
+        - Windows（win32/x64）
+        - Linux x64
+        - Linux arm64
+        - Docker（x64 镜像）
+        - Docker（arm64 镜像）
+        - 其它
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: 出问题的环节
+      options:
+        - 连接网关 / 鉴权
+        - 模型目录
+        - MCP 工具注册
+        - 网页搜索
+        - 设置页
+        - 安装 / 升级
+        - 其它
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 现象与预期
+      description: 实际发生了什么，你期望是什么
+      placeholder: |
+        实际：
+        期望：
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 设置页填入 API 地址
+        2. 点「测试连接」
+        3. …
+    validations:
+      required: true
+
+  - type: input
+    id: error
+    attributes:
+      label: 错误原文
+      description: 设置页提示或日志里的一句话，例如「HTTP 404（地址或路径不存在…）」
+      placeholder: HTTP 401（Key 无效或缺失）
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志
+      description: 只贴相关片段，记得先去掉 Key 与完整地址
+      render: text
