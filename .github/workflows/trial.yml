@@ -1,0 +1,72 @@
+# Copyright (c) 2026 WhaleLife contributors.
+# SPDX-License-Identifier: AGPL-3.0-only
+# Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
+#
+# 商店试装：下载某个已发布版本的 .wlpkg.gz，按商店流程校验、安装并在临时实例启用。
+# 两个入口：发版流水线发布后自动调用（workflow_call），或在 Actions 里手动指定版本触发（workflow_dispatch）。
+name: 商店试装
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 插件版本（不带 v）
+        type: string
+        required: true
+      whalelife_ref:
+        description: 主仓引用（tag 或 commit）
+        type: string
+        required: false
+        default: v0.1.20
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 插件版本（不带 v，例如 0.0.1）
+        type: string
+        required: true
+      whalelife_ref:
+        description: 主仓引用（tag 或 commit）
+        type: string
+        required: false
+        default: v0.1.20
+
+permissions:
+  contents: read
+
+env:
+  WHALELIFE_REF: ${{ inputs.whalelife_ref }}
+
+jobs:
+  trial:
+    name: 商店试装（linux-x64）
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      - name: 检出主干（试装工具来源）
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$WHALELIFE_REF" https://github.com/iinukami/whalelife whalelife
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 安装主干运行依赖
+        working-directory: whalelife
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: 生成试装草稿目录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          host="$(node -p "require('./whalelife/package.json').version")"
+          node .github/scripts/trial-catalog.mjs --version "${{ inputs.version }}" --host-version "$host" --out trial-catalog.json
+
+      - name: 商店试装（同一附件）
+        run: |
+          set -euo pipefail
+          node whalelife/tools/trial-community-package.mjs trial-catalog.json magpie "${{ inputs.version }}" --install

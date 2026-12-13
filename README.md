@@ -120,7 +120,7 @@ pnpm build       # 生成 dist/magpie
 
 推代码会在 GitHub Actions 上跑三个平台（`linux/x64`、`linux/arm64`、`win32/x64`）的单元测试与类型检查，外加一次打包预演（只上传工件，不发布）。
 
-发版走 `.github/workflows/release.yml`：打 `v*` 标签后打包、附更新日志并发布 Release；发布成功后自动跑「商店试装」作业——用刚发布的同一份 `.wlpkg.gz` 走主仓 `tools/trial-community-package.mjs --install`，等同商店的下载、校验与安装流程。
+发版走 `.github/workflows/release.yml`：打 `v*` 标签后打包、附更新日志并发布 Release；发布成功后自动跑「商店试装」作业——用刚发布的同一份 `.wlpkg.gz` 走主仓 `tools/trial-community-package.mjs --install`，等同商店的下载、校验与安装流程。也可以在 Actions 里手动运行「商店试装」工作流，填入已发布的版本号，对任意历史版本重跑这项检查。
 
 ## 许可
 
