@@ -80,7 +80,7 @@ jobs:
           set -euo pipefail
           git clone --quiet --depth 1 --branch "$WHALELIFE_REF" https://github.com/iinukami/whalelife ../whalelife
           (cd ../whalelife && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           node --test --test-concurrency=1 tests/*.test.ts
           npx tsc --noEmit
 
