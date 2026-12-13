@@ -186,3 +186,47 @@ jobs:
           path: ${{ runner.temp }}/dist/*.wlpkg.gz
           if-no-files-found: error
           retention-days: 7
+  trial:
+    name: 商店试装（${{ matrix.name }}）
+    needs: release
+    if: github.ref_type == 'tag' && inputs.dry_run != true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: linux-x64
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - name: 检出插件仓
+        uses: actions/checkout@v4
+
+      # 试装工具来自主仓，和商店一样从公开目录读取安装计划；这里用刚发布的同一份附件。
+      - name: 检出主干（试装工具来源）
+        shell: bash
+        run: git clone --quiet --depth 1 --branch "$WHALELIFE_REF" https://github.com/iinukami/whalelife whalelife
+
+      - name: 准备 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: 安装主干运行依赖
+        working-directory: whalelife
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
+      - name: 生成试装草稿目录
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*//p' plugin.yaml | head -1)"
+          host="$(node -p "require('./whalelife/package.json').version")"
+          node .github/scripts/trial-catalog.mjs --version "$version" --host-version "$host" --out trial-catalog.json
+
+      - name: 商店试装（同一附件）
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version:[[:space:]]*//p' plugin.yaml | head -1)"
+          node whalelife/tools/trial-community-package.mjs trial-catalog.json magpie "$version" --install

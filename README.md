@@ -118,7 +118,9 @@ pnpm build       # 生成 dist/magpie
 
 `tsconfig.json` 假定同级的 `../whalelife` 是主干源码检出（与官方插件仓库一致）。单独开发时把该路径改成你的 WhaleLife 检出位置。
 
-推代码会在 GitHub Actions 上跑三个平台（`linux/x64`、`linux/arm64`、`win32/x64`）的单元测试与类型检查，外加一次打包预演（只上传工件，不发布）。发版走 `.github/workflows/release.yml`，打 `v*` 标签即打包并附更新日志。
+推代码会在 GitHub Actions 上跑三个平台（`linux/x64`、`linux/arm64`、`win32/x64`）的单元测试与类型检查，外加一次打包预演（只上传工件，不发布）。
+
+发版走 `.github/workflows/release.yml`：打 `v*` 标签后打包、附更新日志并发布 Release；发布成功后自动跑「商店试装」作业——用刚发布的同一份 `.wlpkg.gz` 走主仓 `tools/trial-community-package.mjs --install`，等同商店的下载、校验与安装流程。
 
 ## 许可
 
