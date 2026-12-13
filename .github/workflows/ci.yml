@@ -67,6 +67,10 @@ jobs:
         with:
           node-version: "24"
 
+      - name: 安装主干运行依赖
+        working-directory: whalelife
+        run: npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
       - name: 安装开发依赖
         working-directory: plugin
         run: npm install --no-audit --no-fund
