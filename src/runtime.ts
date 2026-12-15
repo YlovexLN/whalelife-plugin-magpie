@@ -9,6 +9,7 @@ import { readJsonBody } from './http.ts';
 import { McpHubClient } from './mcp.ts';
 import { fetchModels } from './models.ts';
 import { searchViaMcp, searchViaModel } from './search.ts';
+import { PresetRegistry } from './preset.ts';
 import { MagpieTools } from './tools.ts';
 import { settingsPage } from './page.ts';
 import type {
@@ -51,6 +52,7 @@ export class MagpieRuntime {
   #mcp: McpState = { status: 'off', mode: null, hubToolCount: 0, registeredCount: 0, tools: [] };
   #client: McpHubClient | undefined;
   readonly #tools: MagpieTools;
+  readonly #presets: PresetRegistry;
   #saving: Promise<void> = Promise.resolve();
   #refreshingMcp = false;
   #disposed = false;
@@ -66,11 +68,13 @@ export class MagpieRuntime {
       hubTools: () => this.#mcp.tools,
       callHub: (name, args, signal) => this.callHub(name, args, signal),
     });
+    this.#presets = new PresetRegistry(ctx);
   }
 
   start(): void {
     this.#registerPages();
     this.#tools.syncStatic(this.#config);
+    this.#presets.apply(this.#config);
     if (this.#configured()) {
       void this.refreshModels().catch(() => undefined);
       if (this.#config.mcpEnabled) void this.refreshMcp().catch(() => undefined);
@@ -288,6 +292,7 @@ export class MagpieRuntime {
       this.#revision = randomUUID();
       this.#linkedAt = 0;
       this.#tools.syncStatic(next);
+      this.#presets.apply(next);
       if (endpointChanged) {
         this.#models = [];
         this.#modelsAt = undefined;
@@ -312,6 +317,7 @@ export class MagpieRuntime {
     this.#disposed = true;
     this.#client = undefined;
     this.#tools.dispose();
+    void this.#presets.dispose();
   }
 
   #linkedModels(): { count: number; names: string[] } {

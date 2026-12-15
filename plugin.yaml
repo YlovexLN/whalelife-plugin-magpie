@@ -1,5 +1,5 @@
 id: magpie
 name: Magpie 网关
-version: 0.0.1
+version: 0.0.2
 description: 接入 Magpie 网关：模型目录与连通诊断、网页搜索，并把 Magpie MCP Hub 的工具接入 WhaleLife
 apiVersion: "1.0.0"

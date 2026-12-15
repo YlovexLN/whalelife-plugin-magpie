@@ -19,7 +19,7 @@ on:
       whalelife_ref:
         description: 主仓引用（tag 或 commit）
         type: string
-        default: v0.1.20
+        default: v0.1.24
 
 permissions:
   contents: write
@@ -29,7 +29,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  WHALELIFE_REF: ${{ inputs.whalelife_ref || 'v0.1.20' }}
+  WHALELIFE_REF: ${{ inputs.whalelife_ref || 'v0.1.24' }}
 
 jobs:
   release:
@@ -195,4 +195,4 @@ jobs:
     uses: ./.github/workflows/trial.yml
     with:
       version: ${{ needs.release.outputs.version }}
-      whalelife_ref: ${{ inputs.whalelife_ref || 'v0.1.20' }}
+      whalelife_ref: ${{ inputs.whalelife_ref || 'v0.1.24' }}
