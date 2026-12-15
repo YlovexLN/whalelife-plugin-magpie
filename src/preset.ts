@@ -76,7 +76,7 @@ export class PresetRegistry {
 
   /** 同步应用最新配置：地址没变就什么都不做。 */
   apply(config: MagpieConfig): void {
-    if (this.#closed) return;
+    if (this.#closed || !this.available) return;
     const next = buildPreset(config);
     if (next === undefined) {
       void this.clear();
