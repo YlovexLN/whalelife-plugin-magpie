@@ -3,9 +3,11 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import type { Context, PluginHandler } from 'whalelife';
-import { isConfigured, publicConfig, updateConfig } from './config.ts';
+import { defaults, isConfigured, parseConfig, publicConfig, updateConfig } from './config.ts';
 import { MagpieError, safeError } from './errors.ts';
 import { readJsonBody } from './http.ts';
+import { McpHubClient } from './mcp.ts';
+import { fetchModels } from './models.ts';
 import { PresetRegistry } from './preset.ts';
 import { MagpieTools } from './tools.ts';
 import type {
@@ -19,15 +21,9 @@ import type {
   SearchResult,
 } from './types.ts';
 
-type HubClient = import('./mcp.ts').McpHubClient;
-
 // 重实现只在真正用到时加载并缓存 Promise；冷启动不解析模板、MCP、搜索或 crypto。
-let modelsModule: Promise<typeof import('./models.ts')> | undefined;
-const loadModels = () => (modelsModule ??= import('./models.ts'));
 let searchModule: Promise<typeof import('./search.ts')> | undefined;
 const loadSearch = () => (searchModule ??= import('./search.ts'));
-let mcpModule: Promise<typeof import('./mcp.ts')> | undefined;
-const loadMcp = () => (mcpModule ??= import('./mcp.ts'));
 let pageHtml: Promise<string> | undefined;
 const loadPageHtml = () => (pageHtml ??= import('./page.ts').then((m) => m.settingsPage));
 let cryptoApi: typeof import('node:crypto') | undefined;
@@ -60,11 +56,12 @@ export class MagpieRuntime {
   #linkedAt = 0;
   #linked: { count: number; names: string[] } = { count: 0, names: [] };
   #mcp: McpState = { status: 'off', mode: null, hubToolCount: 0, registeredCount: 0, tools: [] };
-  #client: import('./mcp.ts').McpHubClient | undefined;
+  #client: McpHubClient | undefined;
   readonly #tools: MagpieTools;
   readonly #presets: PresetRegistry;
   #saving: Promise<void> = Promise.resolve();
   #refreshingMcp = false;
+  #userSaved = false;
   #disposed = false;
 
   constructor(ctx: Context, config: MagpieConfig, configValid: boolean) {
@@ -81,24 +78,22 @@ export class MagpieRuntime {
     this.#presets = new PresetRegistry(ctx);
   }
 
+  /** 同步完成全部路由与基础工具注册；配置读取与首次预热放后台，不阻塞 apply 返回。 */
   start(): void {
     this.#registerPages();
     this.#tools.syncStatic(this.#config);
-    this.#presets.apply(this.#config);
-    if (this.#configured()) {
-      void this.refreshModels().catch(() => undefined);
-      if (this.#config.mcpEnabled) void this.refreshMcp().catch(() => undefined);
+    void this.#loadInitialConfig().catch(() => undefined);
+  }
+
+  async #loadInitialConfig(): Promise<void> {
+    let config = { ...defaults };
+    let configValid = true;
+    try {
+      config = parseConfig(await this.#ctx.config.read('config.json'));
+    } catch {
+      configValid = false;
     }
-  }
-
-  /** 同步注册路由与基础工具（不等 config.read）；配置读回后再调用 applyLoadedConfig。 */
-  registerSync(): void {
-    this.#registerPages();
-    this.#tools.syncStatic(this.#config);
-  }
-
-  applyLoadedConfig(config: MagpieConfig, configValid: boolean): void {
-    if (this.#disposed) return;
+    if (this.#disposed || this.#ctx.signal.aborted || this.#userSaved) return;
     this.#config = config;
     this.#configValid = configValid;
     this.#tools.syncStatic(config);
@@ -160,7 +155,6 @@ export class MagpieRuntime {
     const baseUrl = override?.baseUrl ?? this.#config.baseUrl;
     const apiKey = override?.apiKey ?? this.#config.apiKey;
     try {
-      const { fetchModels } = await loadModels();
       const models = await fetchModels(baseUrl, apiKey, {
         timeoutMs: this.#config.requestTimeoutMs,
         signal,
@@ -228,8 +222,7 @@ export class MagpieRuntime {
       }
       this.#assertConfigured();
       this.#mcp = { ...this.#mcp, status: 'connecting', error: undefined, tools: [] };
-      const { McpHubClient } = await loadMcp();
-      let client: HubClient = new McpHubClient(
+      let client = new McpHubClient(
         this.#config.baseUrl,
         this.#config.apiKey,
         this.#config.requestTimeoutMs,
@@ -286,7 +279,6 @@ export class MagpieRuntime {
 
   async testConnection(input: { baseUrl: string; apiKey: string }): Promise<{ ok: boolean; models: number; error?: string }> {
     try {
-      const { fetchModels } = await loadModels();
       const models = await fetchModels(input.baseUrl, input.apiKey, {
         timeoutMs: this.#config.requestTimeoutMs,
       });
@@ -297,7 +289,6 @@ export class MagpieRuntime {
   }
 
   async probe(input: { baseUrl: string; apiKey: string; agent: string }): Promise<ProbeOutcome> {
-    const { McpHubClient } = await loadMcp();
     const client = new McpHubClient(input.baseUrl, input.apiKey, this.#config.requestTimeoutMs, input.agent);
     const first = await client.probe();
     if (first.ok && first.toolCount === 0 && input.agent !== 'all' && input.agent !== '') {
@@ -320,6 +311,7 @@ export class MagpieRuntime {
       const mcpChanged = endpointChanged
         || next.mcpEnabled !== this.#config.mcpEnabled
         || next.mcpAgent !== this.#config.mcpAgent;
+      this.#userSaved = true;
       this.#config = next;
       this.#configValid = true;
       this.#revision = getCrypto().randomUUID();

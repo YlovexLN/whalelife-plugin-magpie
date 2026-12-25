@@ -9,7 +9,8 @@ import type { McpCallResult, ProbeOutcome, RawMcpTool } from './types.ts';
 export const HUB_PATH = '/mcp/magpie/hub';
 /** Magpie 原生网页搜索 MCP 端点。 */
 export const SEARCH_PATH = '/mcp/magpie/web-search';
-export { ON_DEMAND_OVER, isOnDemandPair } from './mcp-rules.ts';
+/** 超过这个数量就改为按需暴露，避免把整份 schema 塞进每次请求。 */
+export const ON_DEMAND_OVER = 10;
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.2' };

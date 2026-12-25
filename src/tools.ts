@@ -4,7 +4,7 @@
  */
 import type { ToolDefinition, ToolsAPI, ToolSession, TransientToolOutput } from 'whalelife';
 import { safeError } from './errors.ts';
-import { isOnDemandPair, ON_DEMAND_OVER } from './mcp-rules.ts';
+import { isOnDemandPair, ON_DEMAND_OVER } from './mcp.ts';
 import type { MagpieConfig, McpMode, RawMcpTool, ToolHost } from './types.ts';
 
 export const TOOL_PREFIX = 'magpie_';

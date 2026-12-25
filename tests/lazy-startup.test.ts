@@ -64,9 +64,12 @@ function fakeRes() {
   };
 }
 
-test('apply 在 config.read 完成前同步注册路由与工具，迟到配置读回不重复注册', async () => {
-  const host = makeHost(undefined, true);
-  const pending = apply(host.ctx);
+test('apply 不等 config.read 即完成并同步注册路由与工具，配置读回后正确应用', async () => {
+  const host = makeHost({ ...defaults, baseUrl: 'http://127.0.0.1:9999/v1', searchEnabled: false }, true);
+  let finished = false;
+  const pending = apply(host.ctx).then(() => { finished = true; });
+  await pending;
+  assert.equal(finished, true);
   assert.equal(host.configReadStarted, true);
   // config.read 仍挂起：路由与工具必须已经同步注册完成。
   assert.equal(host.pages.has('/plugins/magpie/settings'), true);
@@ -76,7 +79,12 @@ test('apply 在 config.read 完成前同步注册路由与工具，迟到配置�
   assert.equal(host.tools.has('magpie_models'), true);
   assert.equal(host.tools.has('magpie_search'), true);
   host.releaseConfig();
-  await pending;
+  await new Promise((r) => setTimeout(r, 20));
+  const res = fakeRes();
+  await host.pages.get('/plugins/magpie/config')!({ method: 'GET' }, res, { signal: host.ctx.signal });
+  const body = JSON.parse(res.text());
+  assert.equal(body.config.baseUrl, 'http://127.0.0.1:9999/v1');
+  assert.equal(body.config.searchEnabled, false);
   for (const dispose of host.effects) await dispose();
 });
 
