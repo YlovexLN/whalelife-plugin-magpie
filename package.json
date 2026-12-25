@@ -1,6 +1,6 @@
 {
   "name": "whalelife-plugin-magpie",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "type": "module",
   "description": "WhaleLife 插件：把 Magpie 网关的模型目录、网页搜索与 MCP Hub 工具接入 WhaleLife，Windows 与 Linux 通用",

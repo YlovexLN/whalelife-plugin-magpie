@@ -13,7 +13,7 @@ export const SEARCH_PATH = '/mcp/magpie/web-search';
 export const ON_DEMAND_OVER = 10;
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
-const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.2' };
+const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.3' };
 
 interface JsonRpcError {
   code?: unknown;
