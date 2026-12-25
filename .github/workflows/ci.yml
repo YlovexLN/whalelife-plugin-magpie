@@ -150,7 +150,7 @@ jobs:
           cp .github/scripts/bench-startup.mjs "$RUNNER_TEMP/base/.github/scripts/bench-startup.mjs"
           node "$RUNNER_TEMP/base/.github/scripts/bench-startup.mjs" --dir "$RUNNER_TEMP/base" --samples 25 --out "$RUNNER_TEMP/base.json"
           node .github/scripts/bench-startup.mjs --dir "$PWD" --samples 25 --out "$RUNNER_TEMP/cand.json"
-          node .github/scripts/bench-startup.mjs --compare "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/cand.json" --markdown bench-report.md
+          node .github/scripts/bench-startup.mjs --compare "$RUNNER_TEMP/base.json" "$RUNNER_TEMP/cand.json" --markdown bench-report.md --enforce
 
       - name: 写入 Summary 与上传报告
         if: always()

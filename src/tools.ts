@@ -1,10 +1,10 @@
 /*! Copyright (c) 2026 WhaleLife contributors.
  * SPDX-License-Identifier: AGPL-3.0-only
+ * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { createHash } from 'node:crypto';
 import type { ToolDefinition, ToolsAPI, ToolSession, TransientToolOutput } from 'whalelife';
 import { safeError } from './errors.ts';
-import { isOnDemandPair, ON_DEMAND_OVER } from './mcp.ts';
+import { isOnDemandPair, ON_DEMAND_OVER } from './mcp-rules.ts';
 import type { MagpieConfig, McpMode, RawMcpTool, ToolHost } from './types.ts';
 
 export const TOOL_PREFIX = 'magpie_';
@@ -14,6 +14,12 @@ const FIND_LIMIT = 8;
 
 type Receipt = Record<string, unknown>;
 type Transient<Content> = TransientToolOutput<Content, Receipt>;
+
+let cachedCrypto: typeof import('node:crypto') | undefined;
+function getCrypto(): typeof import('node:crypto') {
+  cachedCrypto ??= process.getBuiltinModule('node:crypto') as typeof import('node:crypto');
+  return cachedCrypto;
+}
 
 function ok<Content>(content: Content, receipt: Receipt): Transient<Content> {
   return { content, receipt };
@@ -34,7 +40,7 @@ export function publicToolName(hubName: string): string {
   const base = `${TOOL_PREFIX}${hubName}`;
   const safe = base.replace(/[^A-Za-z0-9_-]/gu, '-');
   if (safe.length <= MAX_TOOL_NAME) return safe;
-  const hash = createHash('sha256').update(base).digest('hex').slice(0, 10);
+  const hash = getCrypto().createHash('sha256').update(base).digest('hex').slice(0, 10);
   return `${safe.slice(0, MAX_TOOL_NAME - hash.length - 1)}_${hash}`;
 }
 
@@ -60,6 +66,7 @@ export class MagpieTools {
   readonly #tools: ToolsAPI;
   readonly #host: ToolHost;
   #staticDisposers: Array<() => void> = [];
+  #staticSearchEnabled: boolean | undefined;
   #hubDisposers: Array<() => void> = [];
   #mode: McpMode | null = null;
   #hubToolCount = 0;
@@ -89,13 +96,15 @@ export class MagpieTools {
   /** 注册不依赖网络状态的基础工具；搜索按配置开关。 */
   syncStatic(config: MagpieConfig): void {
     if (this.#disposed) return;
+    if (this.#staticSearchEnabled !== undefined && this.#staticSearchEnabled === config.searchEnabled) return;
     this.#unregisterStatic();
+    this.#staticSearchEnabled = config.searchEnabled;
     this.#register({
       name: 'magpie_status',
       danger: 'safe',
       description: '查看 Magpie 网关接入状态：是否已配置、MCP 工具是否就绪、模型目录缓存和搜索设置。不发起网络请求，不返回密钥。',
       schema: { type: 'object', properties: {}, additionalProperties: false },
-      run: () => this.#host.status(),
+      run: () => { try { return this.#host.status(); } catch { return { configured: false, error: '读取状态失败。' }; } },
     }, this.#staticDisposers);
 
     if (!this.transientAvailable) return;
@@ -131,10 +140,11 @@ export class MagpieTools {
           additionalProperties: false,
         },
         run: async (args: { query?: unknown; limit?: unknown }, session: ToolSession) => {
-          const query = typeof args.query === 'string' ? args.query.trim() : '';
-          if (query === '') return ok({ status: 'error', error: { code: 'invalid_input', message: '搜索词不能为空。' } }, { action: 'search_web', status: 'error', code: 'invalid_input' });
-          const limit = typeof args.limit === 'number' && Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 20) : config.searchResults;
           try {
+            const safeArgs: Record<string, unknown> = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+            const query = typeof safeArgs.query === 'string' ? safeArgs.query.trim() : '';
+            if (query === '') return ok({ status: 'error', error: { code: 'invalid_input', message: '搜索词不能为空。' } }, { action: 'search_web', status: 'error', code: 'invalid_input' });
+            const limit = typeof safeArgs.limit === 'number' && Number.isInteger(safeArgs.limit) ? Math.min(Math.max(safeArgs.limit, 1), 20) : config.searchResults;
             const result = await this.#host.search(query, limit, session.signal);
             return ok(
               { status: 'ok', query, content: result.content, sources: result.sources, truncated: result.truncated },
@@ -194,8 +204,10 @@ export class MagpieTools {
         additionalProperties: false,
       },
       run: async (args: { query?: unknown; server?: unknown }) => {
-        const query = typeof args.query === 'string' ? args.query.trim().toLowerCase() : '';
-        const server = typeof args.server === 'string' ? args.server.trim() : '';
+        try {
+        const safeArgs: Record<string, unknown> = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+        const query = typeof safeArgs.query === 'string' ? safeArgs.query.trim().toLowerCase() : '';
+        const server = typeof safeArgs.server === 'string' ? safeArgs.server.trim() : '';
         const tokens = query.split(/\s+/u).filter((token) => token !== '');
         const matches = tools
           .filter((tool) => server === '' || serverOf(tool.name) === server)
@@ -224,6 +236,10 @@ export class MagpieTools {
           },
           { action: 'find_tools', status: 'ok', count: matches.length },
         );
+        } catch (error) {
+          const safe = safeError(error);
+          return ok({ status: 'error', tools: [], total: 0, shown: 0, error: { code: safe.code, message: '查询工具列表失败，请稍后重试。' } }, { action: 'find_tools', status: 'error', code: safe.code });
+        }
       },
     }, this.#hubDisposers);
   }
@@ -257,20 +273,22 @@ export class MagpieTools {
   }
 
   async #runHub(args: { name?: unknown; arguments?: unknown }, session: ToolSession): Promise<Transient<Record<string, unknown>>> {
-    const name = typeof args.name === 'string' ? args.name.trim() : '';
-    if (name === '') {
-      return ok({ status: 'error', error: { code: 'invalid_input', message: '缺少工具名。' } }, { action: 'call_tool', status: 'error', code: 'invalid_input' });
-    }
-    let parsed = args.arguments;
-    if (typeof parsed === 'string') {
-      try {
-        parsed = JSON.parse(parsed) as unknown;
-      } catch {
-        parsed = {};
-      }
-    }
-    const callArgs = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    let name = '';
     try {
+      const safeArgs: Record<string, unknown> = (args !== null && typeof args === 'object' ? args : {}) as Record<string, unknown>;
+      name = typeof safeArgs.name === 'string' ? safeArgs.name.trim() : '';
+      if (name === '') {
+        return ok({ status: 'error', error: { code: 'invalid_input', message: '缺少工具名。' } }, { action: 'call_tool', status: 'error', code: 'invalid_input' });
+      }
+      let parsed = safeArgs.arguments;
+      if (typeof parsed === 'string') {
+        try {
+          parsed = JSON.parse(parsed) as unknown;
+        } catch {
+          parsed = {};
+        }
+      }
+      const callArgs = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
       const result = await this.#host.callHub(name, callArgs, session.signal);
       if (result.isError) {
         return ok(

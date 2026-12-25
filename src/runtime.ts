@@ -1,17 +1,13 @@
 /*! Copyright (c) 2026 WhaleLife contributors.
  * SPDX-License-Identifier: AGPL-3.0-only
+ * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
-import { randomUUID } from 'node:crypto';
 import type { Context, PluginHandler } from 'whalelife';
 import { isConfigured, publicConfig, updateConfig } from './config.ts';
 import { MagpieError, safeError } from './errors.ts';
 import { readJsonBody } from './http.ts';
-import { McpHubClient } from './mcp.ts';
-import { fetchModels } from './models.ts';
-import { searchViaMcp, searchViaModel } from './search.ts';
 import { PresetRegistry } from './preset.ts';
 import { MagpieTools } from './tools.ts';
-import { settingsPage } from './page.ts';
 import type {
   MagpieConfig,
   McpState,
@@ -22,6 +18,20 @@ import type {
   RuntimeStatus,
   SearchResult,
 } from './types.ts';
+
+type HubClient = import('./mcp.ts').McpHubClient;
+
+// 重实现只在真正用到时加载并缓存 Promise；冷启动不解析模板、MCP、搜索或 crypto。
+let modelsModule: Promise<typeof import('./models.ts')> | undefined;
+const loadModels = () => (modelsModule ??= import('./models.ts'));
+let searchModule: Promise<typeof import('./search.ts')> | undefined;
+const loadSearch = () => (searchModule ??= import('./search.ts'));
+let mcpModule: Promise<typeof import('./mcp.ts')> | undefined;
+const loadMcp = () => (mcpModule ??= import('./mcp.ts'));
+let pageHtml: Promise<string> | undefined;
+const loadPageHtml = () => (pageHtml ??= import('./page.ts').then((m) => m.settingsPage));
+let cryptoApi: typeof import('node:crypto') | undefined;
+const getCrypto = () => (cryptoApi ??= process.getBuiltinModule('node:crypto') as typeof import('node:crypto'));
 
 function record(value: unknown): Record<string, unknown> {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new MagpieError('invalid_input');
@@ -43,14 +53,14 @@ export class MagpieRuntime {
   readonly #ctx: Context;
   #config: MagpieConfig;
   #configValid: boolean;
-  #revision = randomUUID();
+  #revision: string | undefined;
   #models: ModelSummary[] = [];
   #modelsAt: string | undefined;
   #modelsError: string | undefined;
   #linkedAt = 0;
   #linked: { count: number; names: string[] } = { count: 0, names: [] };
   #mcp: McpState = { status: 'off', mode: null, hubToolCount: 0, registeredCount: 0, tools: [] };
-  #client: McpHubClient | undefined;
+  #client: import('./mcp.ts').McpHubClient | undefined;
   readonly #tools: MagpieTools;
   readonly #presets: PresetRegistry;
   #saving: Promise<void> = Promise.resolve();
@@ -75,6 +85,24 @@ export class MagpieRuntime {
     this.#registerPages();
     this.#tools.syncStatic(this.#config);
     this.#presets.apply(this.#config);
+    if (this.#configured()) {
+      void this.refreshModels().catch(() => undefined);
+      if (this.#config.mcpEnabled) void this.refreshMcp().catch(() => undefined);
+    }
+  }
+
+  /** 同步注册路由与基础工具（不等 config.read）；配置读回后再调用 applyLoadedConfig。 */
+  registerSync(): void {
+    this.#registerPages();
+    this.#tools.syncStatic(this.#config);
+  }
+
+  applyLoadedConfig(config: MagpieConfig, configValid: boolean): void {
+    if (this.#disposed) return;
+    this.#config = config;
+    this.#configValid = configValid;
+    this.#tools.syncStatic(config);
+    this.#presets.apply(config);
     if (this.#configured()) {
       void this.refreshModels().catch(() => undefined);
       if (this.#config.mcpEnabled) void this.refreshMcp().catch(() => undefined);
@@ -112,7 +140,7 @@ export class MagpieRuntime {
   state(): PublicState {
     return {
       config: publicConfig(this.#config),
-      revision: this.#revision,
+      revision: this.#ensureRevision(),
       status: this.status(),
       models: this.#models,
       mcp: {
@@ -132,6 +160,7 @@ export class MagpieRuntime {
     const baseUrl = override?.baseUrl ?? this.#config.baseUrl;
     const apiKey = override?.apiKey ?? this.#config.apiKey;
     try {
+      const { fetchModels } = await loadModels();
       const models = await fetchModels(baseUrl, apiKey, {
         timeoutMs: this.#config.requestTimeoutMs,
         signal,
@@ -154,6 +183,7 @@ export class MagpieRuntime {
 
   async search(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult> {
     this.#assertConfigured();
+    const { searchViaMcp, searchViaModel } = await loadSearch();
     if (this.#config.searchMode === 'model') {
       return searchViaModel({
         baseUrl: this.#config.baseUrl,
@@ -198,7 +228,8 @@ export class MagpieRuntime {
       }
       this.#assertConfigured();
       this.#mcp = { ...this.#mcp, status: 'connecting', error: undefined, tools: [] };
-      let client = new McpHubClient(
+      const { McpHubClient } = await loadMcp();
+      let client: HubClient = new McpHubClient(
         this.#config.baseUrl,
         this.#config.apiKey,
         this.#config.requestTimeoutMs,
@@ -255,6 +286,7 @@ export class MagpieRuntime {
 
   async testConnection(input: { baseUrl: string; apiKey: string }): Promise<{ ok: boolean; models: number; error?: string }> {
     try {
+      const { fetchModels } = await loadModels();
       const models = await fetchModels(input.baseUrl, input.apiKey, {
         timeoutMs: this.#config.requestTimeoutMs,
       });
@@ -265,6 +297,7 @@ export class MagpieRuntime {
   }
 
   async probe(input: { baseUrl: string; apiKey: string; agent: string }): Promise<ProbeOutcome> {
+    const { McpHubClient } = await loadMcp();
     const client = new McpHubClient(input.baseUrl, input.apiKey, this.#config.requestTimeoutMs, input.agent);
     const first = await client.probe();
     if (first.ok && first.toolCount === 0 && input.agent !== 'all' && input.agent !== '') {
@@ -278,7 +311,7 @@ export class MagpieRuntime {
   async save(body: Record<string, unknown>, signal: AbortSignal): Promise<PublicState> {
     const change = this.#saving.then(async () => {
       if (signal.aborted || this.#ctx.signal.aborted) throw new MagpieError('cancelled');
-      if (body.revision !== this.#revision) throw new MagpieError('config_conflict');
+      if (body.revision !== this.#ensureRevision()) throw new MagpieError('config_conflict');
       const next = updateConfig(body.config, this.#config);
       await this.#ctx.config.save('config.json', next);
       const endpointChanged = next.baseUrl !== this.#config.baseUrl
@@ -289,7 +322,7 @@ export class MagpieRuntime {
         || next.mcpAgent !== this.#config.mcpAgent;
       this.#config = next;
       this.#configValid = true;
-      this.#revision = randomUUID();
+      this.#revision = getCrypto().randomUUID();
       this.#linkedAt = 0;
       this.#tools.syncStatic(next);
       this.#presets.apply(next);
@@ -344,6 +377,11 @@ export class MagpieRuntime {
     }
   }
 
+  #ensureRevision(): string {
+    this.#revision ??= getCrypto().randomUUID();
+    return this.#revision;
+  }
+
   #configured(): boolean {
     return this.#configValid && isConfigured(this.#config);
   }
@@ -357,7 +395,7 @@ export class MagpieRuntime {
     const ctx = this.#ctx;
     ctx.web.page(
       '/plugins/magpie/settings',
-      this.#wrap((req, res) => {
+      this.#wrap(async (req, res) => {
         if (req.method !== 'GET') {
           res.statusCode = 405;
           res.end();
@@ -368,7 +406,7 @@ export class MagpieRuntime {
           'Content-Security-Policy',
           "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'self'",
         );
-        res.end(settingsPage);
+        res.end(await loadPageHtml());
       }),
       { title: 'Magpie 网关', settings: true, navigation: true },
     );
