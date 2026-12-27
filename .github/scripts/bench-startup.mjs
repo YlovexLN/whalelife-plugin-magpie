@@ -63,13 +63,13 @@ globalThis.fetch = async (url, init = {}) => {
   const href = String(url);
   const method = (init.method ?? 'GET').toUpperCase();
   if (method === 'GET' && href.includes('/models')) {
-    return new Response(JSON.stringify({ data: Array.from({ length: 32 }, (_, i) => ({ id: 'mock/m' + i, context_window: 128000 })) }), { status: 200, headers: { 'content-type': 'application/json' } });
+    return new Response(JSON.stringify({ data: Array.from({ length: 500 }, (_, i) => ({ id: 'mock/m' + String(i).padStart(3, '0'), name: 'Mock Model ' + i, context_window: 128000, max_output_tokens: 8192, capabilities: { tools: true, vision: i % 2 === 0 }, owned_by: 'magpie' })) }), { status: 200, headers: { 'content-type': 'application/json' } });
   }
   let body = {};
   try { body = JSON.parse(String(init.body ?? '{}')); } catch {}
   let result = { content: [{ type: 'text', text: '[]' }] };
-  if (body.method === 'initialize') result = { protocolVersion: body.params?.protocolVersion ?? '2025-06-18', capabilities: {}, serverInfo: { name: 'mock', version: '1' } };
-  else if (body.method === 'tools/list') result = { tools: [] };
+  if (body.method === 'initialize') result = { protocolVersion: body.params?.protocolVersion ?? '2025-06-18', capabilities: {}, serverInfo: { name: 'mock', version: '1' }, instructions: 'mock hub instructions '.repeat(80) };
+  else if (body.method === 'tools/list') result = { tools: Array.from({ length: 120 }, (_, i) => ({ name: 'mock' + (i % 12) + '__tool_' + i, description: 'Mock MCP tool description ' + 'd'.repeat(12000), inputSchema: { type: 'object', properties: { q: { type: 'string' }, limit: { type: 'integer' }, mode: { type: 'string' }, extra: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'number' } } } } } })) };
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id ?? 1, result }), { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
@@ -111,6 +111,14 @@ await mod.apply(ctx);
 applyReturned = true;
 const applyMs = performance.now() - t1;
 await sleep(300);
+let modelsLoaded = 0;
+let hubToolsLoaded = 0;
+const statusTool = tools.find((tool) => tool && typeof tool === 'object' && tool.name === 'magpie_status');
+if (statusTool && typeof statusTool.run === 'function') {
+  const status = await statusTool.run({}, { signal: new AbortController().signal });
+  modelsLoaded = Number(status?.models?.count ?? 0);
+  hubToolsLoaded = Number(status?.mcp?.hubToolCount ?? 0);
+}
 global.gc();
 const settled = process.memoryUsage();
 
@@ -125,6 +133,8 @@ console.log(JSON.stringify({
   steadyHeapKiB: round((settled.heapUsed - beforeImport.heapUsed) / 1024),
   steadyRssKiB: round((settled.rss - beforeImport.rss) / 1024),
   postApplyHeapKiB: round((settled.heapUsed - baseApply.heapUsed) / 1024),
+  modelsLoaded,
+  hubToolsLoaded,
   configReads,
   fetches300ms: fetches,
   historyReads,
@@ -184,6 +194,8 @@ const METRICS = [
   ['steadyHeapKiB', '稳定后总 heapUsed 增量(相对import前) (KiB)', 'mem'],
   ['steadyRssKiB', '稳定后总 RSS 增量(相对import前) (KiB)', 'mem'],
   ['postApplyHeapKiB', '其中 apply 后新增 heapUsed (KiB)', 'mem'],
+  ['modelsLoaded', '加载的模型数量', 'count'],
+  ['hubToolsLoaded', '加载的 MCP 工具数量', 'count'],
   ['configReads', '300ms 内 config.read 次数', 'count'],
   ['fetches300ms', '300ms 内 HTTP fetch 次数', 'count'],
   ['historyReads', '100 条历史记录读取次数', 'count'],
@@ -212,18 +224,22 @@ if (args.includes('--compare')) {
     else change = `${(((c - b) / b) * 100).toFixed(1)}%`;
     lines.push(`| ${label} | ${b} | ${c} | ${change} | ${base.min[key]} ~ ${base.max[key]} |`);
   }
-  lines.push('', `采样有效：基线迟到注册 ${base.median.lateRegistrations} / unhandledRejection ${base.median.unhandled}；候选迟到注册 ${cand.median.lateRegistrations} / unhandledRejection ${cand.median.unhandled}。`);
+  lines.push('', `采样有效：基线迟到注册 ${base.median.lateRegistrations} / unhandledRejection ${base.median.unhandled}；候选迟到注册 ${cand.median.lateRegistrations} / unhandledRejection ${cand.median.unhandled}（默认模式满载 MCP 工具的 on-demand 两件套在 apply 后注册，休眠兼容模式不产生迟到注册）。`);
   const text = lines.join('\n');
   console.log(text);
   const mdOut = flag('--markdown', undefined);
   if (mdOut) fs.writeFileSync(mdOut, text + '\n');
   if (args.includes('--enforce')) {
     const bad = [];
-    if (cand.median.lateRegistrations !== 0) bad.push('候选出现异步迟到注册');
+    // 满载 MCP 工具时默认模式会在 apply 后动态注册 find_tools/call_tool 两件套；与基线一致即可，休眠模式由单测保证 0 迟到注册。
+    if (cand.median.lateRegistrations !== base.median.lateRegistrations) bad.push(`异步阶段注册数与基线不一致 ${base.median.lateRegistrations} → ${cand.median.lateRegistrations}`);
     if (cand.median.unhandled !== 0) bad.push('候选出现 unhandledRejection');
     if (cand.median.toolsRegistered !== base.median.toolsRegistered) bad.push(`工具注册数变化 ${base.median.toolsRegistered} → ${cand.median.toolsRegistered}`);
     if (cand.median.pagesRegistered !== base.median.pagesRegistered) bad.push(`路由注册数变化 ${base.median.pagesRegistered} → ${cand.median.pagesRegistered}`);
     if (cand.median.configReads > base.median.configReads) bad.push('config.read 次数增加');
+    if (cand.median.modelsLoaded !== 500) bad.push(`候选未加载 500 个模型（${cand.median.modelsLoaded}）`);
+    if (cand.median.hubToolsLoaded !== 120) bad.push(`候选未加载 120 个 MCP 工具（${cand.median.hubToolsLoaded}）`);
+    if (cand.median.modelsLoaded !== base.median.modelsLoaded || cand.median.hubToolsLoaded !== base.median.hubToolsLoaded) bad.push('加载数量与基线不一致');
     if (bad.length) {
       console.error('基准硬性校验未通过:\n- ' + bad.join('\n- '));
       process.exitCode = 1;

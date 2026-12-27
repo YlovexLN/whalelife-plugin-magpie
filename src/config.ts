@@ -16,6 +16,7 @@ export const defaults: MagpieConfig = {
   searchResults: 8,
   requestTimeoutMs: 15_000,
   toolTimeoutMs: 120_000,
+  hibernationCompatible: false,
 };
 
 const MAX_URL = 2048;
@@ -91,6 +92,7 @@ export function parseConfig(value: unknown): MagpieConfig {
   if (input.searchResults !== undefined) result.searchResults = integer(input.searchResults, 1, 20);
   if (input.requestTimeoutMs !== undefined) result.requestTimeoutMs = integer(input.requestTimeoutMs, 1_000, 120_000);
   if (input.toolTimeoutMs !== undefined) result.toolTimeoutMs = integer(input.toolTimeoutMs, 1_000, 600_000);
+  if (input.hibernationCompatible !== undefined) result.hibernationCompatible = bool(input.hibernationCompatible);
   return result;
 }
 

@@ -13,6 +13,8 @@ export const SEARCH_PATH = '/mcp/magpie/web-search';
 export const ON_DEMAND_OVER = 10;
 
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
+const MAX_HUB_TOOLS = 1000;
+const MAX_HUB_DESCRIPTION = 8000;
 const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.3' };
 
 interface JsonRpcError {
@@ -142,6 +144,10 @@ export class McpHubClient {
     return this.#instructions;
   }
 
+  clearInstructions(): void {
+    this.#instructions = undefined;
+  }
+
   async #post(payload: Record<string, unknown>, signal?: AbortSignal): Promise<JsonRpcReply | undefined> {
     const response = await fetchText(
       this.url,
@@ -197,10 +203,16 @@ export class McpHubClient {
     const tools = Array.isArray(result.tools) ? result.tools : [];
     const normalized: RawMcpTool[] = [];
     for (const raw of tools) {
+      if (normalized.length >= MAX_HUB_TOOLS) break;
       if (!isRecord(raw) || typeof raw.name !== 'string' || raw.name === '') continue;
+      const description = typeof raw.description === 'string' && raw.description !== ''
+        ? raw.description.length > MAX_HUB_DESCRIPTION
+          ? `${raw.description.slice(0, MAX_HUB_DESCRIPTION - 1)}…`
+          : raw.description
+        : undefined;
       normalized.push({
         name: raw.name,
-        ...(typeof raw.description === 'string' && raw.description !== '' ? { description: raw.description } : {}),
+        ...(description !== undefined ? { description } : {}),
         ...(isRecord(raw.inputSchema) ? { inputSchema: raw.inputSchema } : {}),
       });
     }

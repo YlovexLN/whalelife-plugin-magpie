@@ -32,6 +32,8 @@ export interface MagpieConfig {
   requestTimeoutMs: number;
   /** 单次 MCP 工具调用的超时。 */
   toolTimeoutMs: number;
+  /** 是否启用休眠兼容模式；保存后需重载插件生效，默认关闭。 */
+  hibernationCompatible: boolean;
 }
 
 export interface PublicConfig extends Omit<MagpieConfig, 'apiKey'> {
@@ -77,7 +79,6 @@ export interface McpState {
   registeredCount: number;
   error?: string;
   hubOff?: boolean;
-  instructions?: string;
   tools: RawMcpTool[];
   refreshedAt?: string;
 }
@@ -132,5 +133,6 @@ export interface ToolHost {
   listModels(signal?: AbortSignal): Promise<ModelSummary[]>;
   search(query: string, limit: number, signal?: AbortSignal): Promise<SearchResult>;
   hubTools(): RawMcpTool[];
+  ensureHub(signal?: AbortSignal): Promise<void>;
   callHub(name: string, args: unknown, signal?: AbortSignal): Promise<McpCallResult>;
 }

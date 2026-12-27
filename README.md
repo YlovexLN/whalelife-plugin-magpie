@@ -45,7 +45,19 @@ WhaleLife 的模型服务在 **设置 → 模型服务** 里维护：
 
 预设只带连接默认值，不含密钥；地址取自上面的「API 地址」，改地址后卡片随之更新。旧主干没有该接口时这一项自动跳过，仍可手工新增「自定义 · OpenAI 兼容」连接。插件停用时卡片撤下，已保存的连接保留。
 
-### 4. MCP 工具
+### 4. 休眠兼容模式（可选，主干 0.1.35+）
+
+插件在 `plugin.yaml` 声明了 `hibernation: true`，但默认模式使用设置保存/动作 POST、模型预设、动态 MCP 工具与 `ctx.effect` 清理，按主干契约会被宿主保持常驻。
+
+如需让宿主在「插件管理 → 插件休眠」开启后按空闲时间释放本插件进程，请在设置页打开「休眠兼容模式」保存并重载插件（或手动把 `data/config.json` 的 `hibernationCompatible` 设为 `true` 后重载）。该模式会：
+
+- 只注册静态工具（`magpie_status`、`magpie_models`、按配置的 `magpie_search`，MCP 开启时为通用 `magpie_find_tools` + `magpie_call_tool`）和只读 GET 页面，不注册 POST 接口/模型预设/动态 MCP 工具，不使用 `ctx.effect`；
+- 模型目录、MCP 连接、网页搜索都在首次调用时懒加载，空闲时无后台任务；
+- 设置页变为只读（保存/测试/刷新按钮停用），模型预设与服务预设暂不可用；要回到完整功能，把 `hibernationCompatible` 改回 `false` 并重载插件。
+
+旧宿主或主机关闭休眠时仍可正常使用（只是不会休眠）；休眠由宿主决定，工具在唤醒后照常工作。
+
+### 5. MCP 工具
 
 勾选 **把 Magpie MCP Hub 的工具接入 WhaleLife** 并保存。插件会连接：
 

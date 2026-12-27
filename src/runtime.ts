@@ -3,7 +3,7 @@
  * Additional terms under AGPLv3 Section 7: see LICENSE-ADDITIONAL.
  */
 import type { Context, PluginHandler } from 'whalelife';
-import { defaults, isConfigured, parseConfig, publicConfig, updateConfig } from './config.ts';
+import { isConfigured, publicConfig, updateConfig } from './config.ts';
 import { MagpieError, safeError } from './errors.ts';
 import { readJsonBody } from './http.ts';
 import { McpHubClient } from './mcp.ts';
@@ -57,6 +57,8 @@ export class MagpieRuntime {
   #linked: { count: number; names: string[] } = { count: 0, names: [] };
   #mcp: McpState = { status: 'off', mode: null, hubToolCount: 0, registeredCount: 0, tools: [] };
   #client: McpHubClient | undefined;
+  #mcpConnecting: Promise<void> | undefined;
+  readonly #hibernationMode: boolean;
   readonly #tools: MagpieTools;
   readonly #presets: PresetRegistry;
   #saving: Promise<void> = Promise.resolve();
@@ -64,43 +66,32 @@ export class MagpieRuntime {
   #userSaved = false;
   #disposed = false;
 
-  constructor(ctx: Context, config: MagpieConfig, configValid: boolean) {
+  constructor(ctx: Context, config: MagpieConfig, configValid: boolean, hibernationMode = false) {
     this.#ctx = ctx;
     this.#config = config;
     this.#configValid = configValid;
+    this.#hibernationMode = hibernationMode;
     this.#tools = new MagpieTools(ctx.tools, {
       status: () => this.status(),
       listModels: (signal) => this.listModels(signal),
       search: (query, limit, signal) => this.search(query, limit, signal),
       hubTools: () => this.#mcp.tools,
+      ensureHub: (signal) => this.ensureHub(signal),
       callHub: (name, args, signal) => this.callHub(name, args, signal),
-    });
+    }, hibernationMode);
     this.#presets = new PresetRegistry(ctx);
   }
 
-  /** 同步完成全部路由与基础工具注册；配置读取与首次预热放后台，不阻塞 apply 返回。 */
+  /** 注册全部入口；默认模式再启动后台预热，休眠兼容模式保持静态入口等待宿主休眠。 */
   start(): void {
     this.#registerPages();
     this.#tools.syncStatic(this.#config);
-    void this.#loadInitialConfig().catch(() => undefined);
-  }
-
-  async #loadInitialConfig(): Promise<void> {
-    let config = { ...defaults };
-    let configValid = true;
-    try {
-      config = parseConfig(await this.#ctx.config.read('config.json'));
-    } catch {
-      configValid = false;
-    }
-    if (this.#disposed || this.#ctx.signal.aborted || this.#userSaved) return;
-    this.#config = config;
-    this.#configValid = configValid;
-    this.#tools.syncStatic(config);
-    this.#presets.apply(config);
-    if (this.#configured()) {
-      void this.refreshModels().catch(() => undefined);
-      if (this.#config.mcpEnabled) void this.refreshMcp().catch(() => undefined);
+    if (!this.#hibernationMode) {
+      this.#presets.apply(this.#config);
+      if (this.#configured()) {
+        void this.refreshModels().catch(() => undefined);
+        if (this.#config.mcpEnabled) void this.refreshMcp().catch(() => undefined);
+      }
     }
   }
 
@@ -140,7 +131,6 @@ export class MagpieRuntime {
       models: this.#models,
       mcp: {
         ...this.#mcp,
-        ...(this.#mcp.instructions === undefined ? {} : { instructions: undefined }),
         tools: this.#mcp.tools.map(({ name, description }) => ({
           name,
           ...(description !== undefined ? { description } : {}),
@@ -204,6 +194,25 @@ export class MagpieRuntime {
     return this.#mcp.tools;
   }
 
+  /** 休眠兼容模式下首次调用 MCP 工具时才连接 Hub；默认模式保持原有已连接语义。 */
+  async ensureHub(signal?: AbortSignal): Promise<void> {
+    if (!this.#hibernationMode) return;
+    if (this.#disposed) throw new MagpieError('stopped');
+    if (!this.#config.mcpEnabled) throw new MagpieError('mcp_unavailable', 'MCP 未开启');
+    if (this.#client !== undefined) return;
+    if (this.#mcpConnecting !== undefined) {
+      await this.#mcpConnecting;
+      return;
+    }
+    const connecting = this.refreshMcp(signal);
+    this.#mcpConnecting = connecting;
+    try {
+      await connecting;
+    } finally {
+      if (this.#mcpConnecting === connecting) this.#mcpConnecting = undefined;
+    }
+  }
+
   async callHub(name: string, args: unknown, signal?: AbortSignal): Promise<{ text: string; isError: boolean }> {
     if (!this.#config.mcpEnabled) throw new MagpieError('mcp_unavailable', 'MCP 未开启');
     if (this.#client === undefined) throw new MagpieError('mcp_unavailable', 'MCP 尚未连接');
@@ -248,6 +257,7 @@ export class MagpieRuntime {
       const mode = tools.length === 0 ? null : applied;
       const instructions = client.instructions;
       const hubOff = instructions !== undefined && /hub is off|MCP hub is off/iu.test(instructions);
+      client.clearInstructions();
       this.#mcp = {
         status: 'ready',
         mode,
@@ -256,7 +266,6 @@ export class MagpieRuntime {
         tools,
         refreshedAt: new Date().toISOString(),
         ...(hubOff ? { hubOff: true } : {}),
-        ...(instructions !== undefined ? { instructions } : {}),
       };
     } catch (error) {
       this.#client = undefined;
@@ -346,6 +355,8 @@ export class MagpieRuntime {
   }
 
   #linkedModels(): { count: number; names: string[] } {
+    // 休眠兼容模式不能访问 ctx.models（宿主会据此将插件钉为常驻）。
+    if (this.#hibernationMode) return { count: 0, names: [] };
     if (Date.now() - this.#linkedAt < 30_000) return this.#linked;
     try {
       const base = this.#config.baseUrl.replace(/\/+$/u, '');
@@ -420,7 +431,7 @@ export class MagpieRuntime {
       sendJson(res, await this.save(body, signal));
     });
     ctx.web.page('/plugins/magpie/config', configHandler);
-    ctx.web.api('/plugins/magpie/config', configHandler);
+    if (!this.#hibernationMode) ctx.web.api('/plugins/magpie/config', configHandler);
 
     const actionHandler = this.#wrap(async (req, res, { signal }) => {
       if (req.method !== 'POST') {
@@ -472,7 +483,7 @@ export class MagpieRuntime {
       }
       throw new MagpieError('invalid_input');
     });
-    ctx.web.api('/plugins/magpie/action', actionHandler);
+    if (!this.#hibernationMode) ctx.web.api('/plugins/magpie/action', actionHandler);
   }
 
   #wrap(handler: PluginHandler): PluginHandler {

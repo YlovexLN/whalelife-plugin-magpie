@@ -6,6 +6,13 @@ import { joinApi, requestJson } from './http.ts';
 import type { ModelSummary } from './types.ts';
 
 const MAX_MODELS = 500;
+const MAX_MODEL_TEXT = 512;
+const MAX_MODEL_CAPABILITIES = 32;
+const MAX_CAPABILITY_TEXT = 64;
+
+function clip(value: string, max: number): string {
+  return value.length > max ? value.slice(0, max) : value;
+}
 
 function record(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -26,14 +33,20 @@ function positiveNumber(...values: unknown[]): number | null {
 
 function capabilitiesOf(entry: Record<string, unknown>): string[] {
   const found = new Set<string>();
+  const add = (value: string): void => {
+    if (found.size >= MAX_MODEL_CAPABILITIES) return;
+    const item = clip(value, MAX_CAPABILITY_TEXT);
+    if (item !== '') found.add(item);
+  };
   const declared = record(entry.capabilities);
   if (declared !== undefined) {
     for (const [key, value] of Object.entries(declared)) {
-      if (value === true) found.add(key);
+      if (found.size >= MAX_MODEL_CAPABILITIES) break;
+      if (value === true) add(key);
     }
   }
   for (const key of ['supports_vision', 'supports_tools', 'supports_reasoning', 'reasoning'] as const) {
-    if (entry[key] === true) found.add(key === 'supports_vision' ? 'vision' : key === 'supports_tools' ? 'tools' : 'reasoning');
+    if (entry[key] === true) add(key === 'supports_vision' ? 'vision' : key === 'supports_tools' ? 'tools' : 'reasoning');
   }
   const architecture = record(entry.architecture);
   const modalities = [
@@ -41,7 +54,8 @@ function capabilitiesOf(entry: Record<string, unknown>): string[] {
     ...(architecture !== undefined && Array.isArray(architecture.input_modalities) ? architecture.input_modalities : []),
   ];
   for (const item of modalities) {
-    if (typeof item === 'string' && item !== '') found.add(`input:${item}`);
+    if (found.size >= MAX_MODEL_CAPABILITIES) break;
+    if (typeof item === 'string' && item !== '') add(`input:${item}`);
   }
   return [...found].sort();
 }
@@ -60,16 +74,17 @@ export function parseModelCatalog(payload: unknown): ModelSummary[] {
   for (const raw of list) {
     const entry = record(raw);
     if (entry === undefined) continue;
-    const id = typeof entry.id === 'string' ? entry.id.trim() : '';
+    const id = clip(typeof entry.id === 'string' ? entry.id.trim() : '', MAX_MODEL_TEXT);
     if (id === '' || seen.has(id)) continue;
     seen.add(id);
     const limits = record(entry.limits);
     const topProvider = record(entry.top_provider);
-    const name = typeof entry.name === 'string' && entry.name.trim() !== ''
+    const rawName = typeof entry.name === 'string' && entry.name.trim() !== ''
       ? entry.name.trim()
       : typeof entry.display_name === 'string' && entry.display_name.trim() !== ''
         ? entry.display_name.trim()
         : id;
+    const name = clip(rawName, MAX_MODEL_TEXT);
     models.push({
       id,
       name,
@@ -83,7 +98,7 @@ export function parseModelCatalog(payload: unknown): ModelSummary[] {
       ),
       maxOutputTokens: positiveNumber(entry.max_output_tokens, entry.max_completion_tokens, limits?.max_output_tokens),
       capabilities: capabilitiesOf(entry),
-      ...(typeof entry.owned_by === 'string' && entry.owned_by !== '' ? { ownedBy: entry.owned_by } : {}),
+      ...(typeof entry.owned_by === 'string' && entry.owned_by !== '' ? { ownedBy: clip(entry.owned_by, MAX_MODEL_TEXT) } : {}),
     });
     if (models.length >= MAX_MODELS) break;
   }

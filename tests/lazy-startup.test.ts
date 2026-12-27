@@ -64,22 +64,24 @@ function fakeRes() {
   };
 }
 
-test('apply 不等 config.read 即完成并同步注册路由与工具，配置读回后正确应用', async () => {
+test('apply 读取配置后同步注册路由与工具，配置读回后状态正确', async () => {
   const host = makeHost({ ...defaults, baseUrl: 'http://127.0.0.1:9999/v1', searchEnabled: false }, true);
   let finished = false;
   const pending = apply(host.ctx).then(() => { finished = true; });
+  await new Promise((r) => setTimeout(r, 5));
+  assert.equal(finished, false);
+  assert.equal(host.configReadStarted, true);
+  // 配置读回前不注册入口，保证休眠唤醒时静态入口顺序和签名一致。
+  assert.equal(host.pages.has('/plugins/magpie/settings'), false);
+  host.releaseConfig();
   await pending;
   assert.equal(finished, true);
-  assert.equal(host.configReadStarted, true);
-  // config.read 仍挂起：路由与工具必须已经同步注册完成。
   assert.equal(host.pages.has('/plugins/magpie/settings'), true);
   assert.equal(host.pages.has('/plugins/magpie/config'), true);
   assert.equal(host.apis.has('/plugins/magpie/action'), true);
   assert.equal(host.tools.has('magpie_status'), true);
   assert.equal(host.tools.has('magpie_models'), true);
-  assert.equal(host.tools.has('magpie_search'), true);
-  host.releaseConfig();
-  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(host.tools.has('magpie_search'), false);
   const res = fakeRes();
   await host.pages.get('/plugins/magpie/config')!({ method: 'GET' }, res, { signal: host.ctx.signal });
   const body = JSON.parse(res.text());
