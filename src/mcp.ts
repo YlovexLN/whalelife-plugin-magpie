@@ -19,8 +19,9 @@ const MAX_HUB_DESCRIPTION = 8000;
 /** 截断后展平为独立字符串，避免 V8 Sliced/Cons 字符串继续引用超长原文。 */
 function clipHubDescription(value: string): string {
   if (value.length <= MAX_HUB_DESCRIPTION) return value;
-  const cut = `${value.slice(0, MAX_HUB_DESCRIPTION - 1)}…`;
-  return Buffer.from(cut, 'utf8').toString('utf8');
+  // 用 ASCII 省略号保持单字节字符串；JSON 往返得到不引用原串的扁平结果。
+  const cut = `${value.slice(0, MAX_HUB_DESCRIPTION - 3)}...`;
+  return JSON.parse(JSON.stringify(cut)) as string;
 }
 const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.3' };
 

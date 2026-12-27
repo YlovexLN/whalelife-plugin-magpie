@@ -11,7 +11,9 @@ const MAX_MODEL_CAPABILITIES = 32;
 const MAX_CAPABILITY_TEXT = 64;
 
 function clip(value: string, max: number): string {
-  return value.length > max ? value.slice(0, max) : value;
+  if (value.length <= max) return value;
+  // JSON 往返展平并保留单字节表示，避免截断串继续引用超长原文。
+  return JSON.parse(JSON.stringify(value.slice(0, max))) as string;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
