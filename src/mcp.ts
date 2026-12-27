@@ -23,7 +23,7 @@ function clipHubDescription(value: string): string {
   const cut = `${value.slice(0, MAX_HUB_DESCRIPTION - 3)}...`;
   return JSON.parse(JSON.stringify(cut)) as string;
 }
-const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.3' };
+const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.4' };
 
 interface JsonRpcError {
   code?: unknown;
