@@ -15,6 +15,13 @@ export const ON_DEMAND_OVER = 10;
 const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'] as const;
 const MAX_HUB_TOOLS = 1000;
 const MAX_HUB_DESCRIPTION = 8000;
+
+/** 截断后展平为独立字符串，避免 V8 Sliced/Cons 字符串继续引用超长原文。 */
+function clipHubDescription(value: string): string {
+  if (value.length <= MAX_HUB_DESCRIPTION) return value;
+  const cut = `${value.slice(0, MAX_HUB_DESCRIPTION - 1)}…`;
+  return Buffer.from(cut, 'utf8').toString('utf8');
+}
 const CLIENT_INFO = { name: 'whalelife-plugin-magpie', version: '0.0.3' };
 
 interface JsonRpcError {
@@ -205,11 +212,7 @@ export class McpHubClient {
     for (const raw of tools) {
       if (normalized.length >= MAX_HUB_TOOLS) break;
       if (!isRecord(raw) || typeof raw.name !== 'string' || raw.name === '') continue;
-      const description = typeof raw.description === 'string' && raw.description !== ''
-        ? raw.description.length > MAX_HUB_DESCRIPTION
-          ? `${raw.description.slice(0, MAX_HUB_DESCRIPTION - 1)}…`
-          : raw.description
-        : undefined;
+      const description = typeof raw.description === 'string' && raw.description !== '' ? clipHubDescription(raw.description) : undefined;
       normalized.push({
         name: raw.name,
         ...(description !== undefined ? { description } : {}),
