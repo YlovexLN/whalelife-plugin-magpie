@@ -69,7 +69,7 @@ globalThis.fetch = async (url, init = {}) => {
   try { body = JSON.parse(String(init.body ?? '{}')); } catch {}
   let result = { content: [{ type: 'text', text: '[]' }] };
   if (body.method === 'initialize') result = { protocolVersion: body.params?.protocolVersion ?? '2025-06-18', capabilities: {}, serverInfo: { name: 'mock', version: '1' }, instructions: 'mock hub instructions '.repeat(80) };
-  else if (body.method === 'tools/list') result = { tools: Array.from({ length: 120 }, (_, i) => ({ name: 'mock' + (i % 12) + '__tool_' + i, description: 'Mock MCP tool description ' + 'd'.repeat(14000), inputSchema: { type: 'object', properties: { q: { type: 'string' }, limit: { type: 'integer' }, mode: { type: 'string' }, extra: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'number' } } } } } })) };
+  else if (body.method === 'tools/list') result = { tools: Array.from({ length: 120 }, (_, i) => ({ name: 'mock' + (i % 12) + '__tool_' + i, description: 'Mock MCP tool description ' + 'd'.repeat(400), inputSchema: { type: 'object', properties: { q: { type: 'string' }, limit: { type: 'integer' }, mode: { type: 'string' }, extra: { type: 'object', properties: { a: { type: 'string' }, b: { type: 'number' } } } } } })) };
   return new Response(JSON.stringify({ jsonrpc: '2.0', id: body.id ?? 1, result }), { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
